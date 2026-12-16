@@ -406,8 +406,8 @@ func (h *FinanceHandler) CreateApprovalRequest(c *gin.Context) {
 func (h *FinanceHandler) DecideApproval(c *gin.Context) {
 	db := middleware.GetTenantDB(c)
 	claims := middleware.GetClaims(c)
-	if claims.Role != models.RoleFinance && claims.Role != models.RoleAdmin {
-		c.JSON(http.StatusForbidden, gin.H{"error": "only Finance (primary) or Administration (secondary) may approve requests"})
+	if claims.Role != models.RoleFinance && claims.Role != models.RoleAdmin && claims.Role != models.RoleSuperAdmin {
+		c.JSON(http.StatusForbidden, gin.H{"error": "only Finance (primary), Administration (secondary), or Back Office may approve requests"})
 		return
 	}
 

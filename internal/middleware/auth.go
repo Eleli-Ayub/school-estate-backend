@@ -115,7 +115,7 @@ func RequireRoles(allowed ...string) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 			return
 		}
-		if !roleSet[claims.Role] {
+		if claims.Role != models.RoleSuperAdmin && !roleSet[claims.Role] {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
 				"error":         "insufficient permissions for this operation",
 				"required_role": allowed,

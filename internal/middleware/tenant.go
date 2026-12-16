@@ -18,6 +18,38 @@ func ResolveTenant(tm *database.TenantManager, baseDomain string) gin.HandlerFun
 		claims := GetClaims(c)
 		var orgID uuid.UUID
 
+		if claims != nil && claims.Role == models.RoleSuperAdmin {
+			// Platform Owner Back Office selects any school via X-Organization-ID header or ?organization_id= query param
+			orgHdr := strings.TrimSpace(c.GetHeader("X-Organization-ID"))
+			if orgHdr == "" {
+				orgHdr = strings.TrimSpace(c.Query("organization_id"))
+			}
+			if orgHdr != "" {
+				parsed, err := uuid.Parse(orgHdr)
+				if err != nil {
+					c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid X-Organization-ID header"})
+					return
+				}
+				orgID = parsed
+			} else {
+				var firstOrg models.Organization
+				if err := tm.MasterDB().Order("created_at ASC").First(&firstOrg).Error; err != nil {
+					c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "no school organizations found"})
+					return
+				}
+				orgID = firstOrg.ID
+			}
+			tenantDB, org, err := tm.GetTenantDBEvenIfSuspended(orgID)
+			if err != nil {
+				c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": err.Error()})
+				return
+			}
+			c.Set(CtxTenantDBKey, tenantDB)
+			c.Set(CtxTenantOrgKey, org)
+			c.Next()
+			return
+		}
+
 		if claims != nil && claims.OrganizationID != "" {
 			parsed, err := uuid.Parse(claims.OrganizationID)
 			if err != nil {
