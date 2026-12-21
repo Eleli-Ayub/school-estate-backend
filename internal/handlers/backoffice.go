@@ -20,10 +20,11 @@ type BackOfficeHandler struct {
 	tm       *database.TenantManager
 	cfg      *config.Config
 	nginxSvc *services.NginxService
+	emailSvc *services.EmailService
 }
 
-func NewBackOfficeHandler(tm *database.TenantManager, cfg *config.Config, nginxSvc *services.NginxService) *BackOfficeHandler {
-	return &BackOfficeHandler{tm: tm, cfg: cfg, nginxSvc: nginxSvc}
+func NewBackOfficeHandler(tm *database.TenantManager, cfg *config.Config, nginxSvc *services.NginxService, emailSvc *services.EmailService) *BackOfficeHandler {
+	return &BackOfficeHandler{tm: tm, cfg: cfg, nginxSvc: nginxSvc, emailSvc: emailSvc}
 }
 
 func (h *BackOfficeHandler) Overview(c *gin.Context) {
@@ -200,10 +201,17 @@ func (h *BackOfficeHandler) OnboardOrganization(c *gin.Context) {
 	org.Branding = &branding
 	org.DatabaseURLSet = true
 
+	if h.emailSvc != nil {
+		h.emailSvc.SendAsync(&emailCfg, adminStaff.Email,
+			fmt.Sprintf("[%s] Welcome to School Estate — School Onboarded", org.Name),
+			fmt.Sprintf("Hello %s,\n\nYour school (%s) has been onboarded to School Estate.\n\nPortal URL: %s\nSign-in Email: %s\nRole: Managing Director (ADMIN)\nInitial Password: %s\n\nPlease sign in and change your password under Account Settings.",
+				adminStaff.FullName, org.Name, h.emailSvc.WebURL(), adminStaff.Email, req.AdminPassword))
+	}
+
 	c.JSON(http.StatusCreated, gin.H{
 		"message":       fmt.Sprintf("School %s onboarded successfully", org.Name),
 		"organization":  org,
-		"access_url":    fmt.Sprintf("http://%s.%s", sub, h.cfg.BaseDomain),
+		"access_url":    h.emailSvc.WebURL(),
 		"nginx_config":  nginxPath,
 		"initial_admin": adminStaff,
 	})
@@ -236,6 +244,19 @@ func (h *BackOfficeHandler) ToggleOrganizationStatus(c *gin.Context) {
 	}
 
 	h.tm.MasterDB().Model(&models.Organization{}).Where("id = ?", orgID).Updates(updates)
+	if h.emailSvc != nil {
+		var org models.Organization
+		if h.tm.MasterDB().Preload("EmailConfig").First(&org, "id = ?", orgID).Error == nil && org.ContactEmail != "" {
+			statusLabel := "SUSPENDED"
+			if body.IsActive {
+				statusLabel = "REACTIVATED"
+			}
+			h.emailSvc.SendAsync(orgEmailCfg(&org), org.ContactEmail,
+				fmt.Sprintf("[%s] Organization Status: %s", org.Name, statusLabel),
+				fmt.Sprintf("Your School Estate organization (%s) status has been updated to %s by the Platform Back Office.\nReason: %s\n\nPortal: %s",
+					org.Name, statusLabel, body.Reason, h.emailSvc.WebURL()))
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{"message": "organization status updated", "is_active": body.IsActive})
 }
 

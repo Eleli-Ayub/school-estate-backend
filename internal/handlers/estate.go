@@ -9,12 +9,15 @@ import (
 	"github.com/google/uuid"
 	"github.com/school-estate/school-estate-backend/internal/middleware"
 	"github.com/school-estate/school-estate-backend/internal/models"
+	"github.com/school-estate/school-estate-backend/internal/services"
 )
 
-type EstateHandler struct{}
+type EstateHandler struct {
+	emailSvc *services.EmailService
+}
 
-func NewEstateHandler() *EstateHandler {
-	return &EstateHandler{}
+func NewEstateHandler(emailSvc *services.EmailService) *EstateHandler {
+	return &EstateHandler{emailSvc: emailSvc}
 }
 
 // --- Facilities, Assets & Maintenance ---
@@ -253,6 +256,16 @@ func (h *EstateHandler) RecordClinicVisit(c *gin.Context) {
 		req.VisitedAt = time.Now().UTC()
 	}
 	db.Create(&req)
+	if h.emailSvc != nil {
+		org := middleware.GetTenantOrg(c)
+		var stu models.Student
+		db.First(&stu, "id = ?", req.StudentID)
+		recipients := parentEmailsForStudent(db, req.StudentID)
+		h.emailSvc.SendBulkAsync(orgEmailCfg(org), recipients,
+			fmt.Sprintf("[%s] School Clinic Notice — %s", orgDisplayName(org), stu.FullName),
+			fmt.Sprintf("Your child %s visited the school clinic on %s.\n\nSymptoms: %s\nTreatment Given: %s\nAttended By: %s\n\nPlease contact the school nurse if you have any questions.",
+				stu.FullName, req.VisitedAt.Format(time.RFC1123), req.Symptoms, req.Treatment, req.AttendedBy))
+	}
 	c.JSON(http.StatusCreated, gin.H{"clinic_visit": req})
 }
 
@@ -312,6 +325,21 @@ func (h *EstateHandler) CreateEvent(c *gin.Context) {
 		approval = &a
 	}
 
+	if h.emailSvc != nil {
+		org := middleware.GetTenantOrg(c)
+		if approval != nil {
+			h.emailSvc.SendBulkAsync(orgEmailCfg(org), financeAndAdminEmails(db),
+				fmt.Sprintf("[%s] Event Budget Approval Required: %s", orgDisplayName(org), req.Title),
+				fmt.Sprintf("A new event requires 2-step finance budget approval.\n\nEvent: %s\nOrganizer: %s\nVenue: %s\nEstimated Budget: %.2f\n\nReview at %s",
+					req.Title, claims.FullName, req.Venue, req.EstimatedBudget, h.emailSvc.WebURL()))
+		} else {
+			h.emailSvc.SendBulkAsync(orgEmailCfg(org), activeEmailsByAudience(db, "ALL_STAFF", nil),
+				fmt.Sprintf("[%s] Notice Board: %s", orgDisplayName(org), req.Title),
+				fmt.Sprintf("%s\n\nVenue: %s\nPosted by: %s\n\nDetails: %s\n\nPortal: %s",
+					req.Title, req.Venue, claims.FullName, req.Description, h.emailSvc.WebURL()))
+		}
+	}
+
 	c.JSON(http.StatusCreated, gin.H{"event": req, "approval_request": approval})
 }
 
@@ -353,6 +381,15 @@ func (h *EstateHandler) CreateDepartmentTask(c *gin.Context) {
 		req.Status = "ASSIGNED"
 	}
 	db.Create(&req)
+	if h.emailSvc != nil {
+		org := middleware.GetTenantOrg(c)
+		if assigneeEmail := staffEmailByID(db, req.AssignedToID); assigneeEmail != "" {
+			h.emailSvc.SendAsync(orgEmailCfg(org), assigneeEmail,
+				fmt.Sprintf("[%s] New Department Duty Assigned: %s", orgDisplayName(org), req.Title),
+				fmt.Sprintf("You have been assigned a department duty by %s.\n\nTask: %s\nPriority: %s\nDetails: %s\n\nView and update status at %s",
+					claims.FullName, req.Title, req.Priority, req.Description, h.emailSvc.WebURL()))
+		}
+	}
 	c.JSON(http.StatusCreated, gin.H{"task": req})
 }
 

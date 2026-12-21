@@ -13,15 +13,17 @@ import (
 	"github.com/school-estate/school-estate-backend/internal/middleware"
 	"github.com/school-estate/school-estate-backend/internal/models"
 	"github.com/school-estate/school-estate-backend/internal/security"
+	"github.com/school-estate/school-estate-backend/internal/services"
 )
 
 type AuthHandler struct {
-	tm  *database.TenantManager
-	cfg *config.Config
+	tm       *database.TenantManager
+	cfg      *config.Config
+	emailSvc *services.EmailService
 }
 
-func NewAuthHandler(tm *database.TenantManager, cfg *config.Config) *AuthHandler {
-	return &AuthHandler{tm: tm, cfg: cfg}
+func NewAuthHandler(tm *database.TenantManager, cfg *config.Config, emailSvc *services.EmailService) *AuthHandler {
+	return &AuthHandler{tm: tm, cfg: cfg, emailSvc: emailSvc}
 }
 
 // PublicBranding returns branding & theme info for the subdomain hosting the unified login screen.
@@ -611,6 +613,11 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 			return
 		}
 		h.tm.MasterDB().Model(&owner).Update("password_hash", newHash)
+		if h.emailSvc != nil {
+			h.emailSvc.SendAsync(nil, owner.Email, "[School Estate] Password Updated",
+				fmt.Sprintf("Hello %s,\n\nYour Platform Owner Back Office password was updated on %s from IP %s.\nIf you did not make this change, revoke active sessions immediately at %s.",
+					owner.FullName, time.Now().UTC().Format(time.RFC1123), c.ClientIP(), h.emailSvc.BackofficeURL()))
+		}
 		c.JSON(http.StatusOK, gin.H{"message": "password updated"})
 		return
 	}
@@ -623,6 +630,16 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 	}
 	// Update across all identities owned by this email so dual-role Teacher+Parent stays in sync
 	h.tm.MasterDB().Model(&models.GlobalUserIdentity{}).Where("LOWER(email) = ?", strings.ToLower(identity.Email)).Update("password_hash", newHash)
+	if h.emailSvc != nil {
+		var emailCfg models.OrganizationEmailConfig
+		var cfgPtr *models.OrganizationEmailConfig
+		if h.tm.MasterDB().Where("organization_id = ?", identity.OrganizationID).First(&emailCfg).Error == nil {
+			cfgPtr = &emailCfg
+		}
+		h.emailSvc.SendAsync(cfgPtr, identity.Email, "[School Estate] Password Updated",
+			fmt.Sprintf("Hello %s,\n\nYour School Estate password was updated on %s from IP %s.\nIf you did not make this change, please contact your school administrator immediately.\n\nPortal: %s",
+				identity.FullName, time.Now().UTC().Format(time.RFC1123), c.ClientIP(), h.emailSvc.WebURL()))
+	}
 	c.JSON(http.StatusOK, gin.H{"message": "password updated successfully"})
 }
 

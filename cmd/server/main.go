@@ -31,12 +31,13 @@ func main() {
 	emailSvc := services.NewEmailService(cfg)
 	nginxSvc := services.NewNginxService(cfg.NginxConfigDir, cfg.BaseDomain)
 
-	authH := handlers.NewAuthHandler(tm, cfg)
-	backofficeH := handlers.NewBackOfficeHandler(tm, cfg, nginxSvc)
+	authH := handlers.NewAuthHandler(tm, cfg, emailSvc)
+	backofficeH := handlers.NewBackOfficeHandler(tm, cfg, nginxSvc, emailSvc)
 	adminH := handlers.NewSchoolAdminHandler(tm, emailSvc)
-	academicH := handlers.NewAcademicHandler()
-	financeH := handlers.NewFinanceHandler()
-	estateH := handlers.NewEstateHandler()
+	academicH := handlers.NewAcademicHandler(emailSvc)
+	financeH := handlers.NewFinanceHandler(emailSvc)
+	estateH := handlers.NewEstateHandler(emailSvc)
+	commH := handlers.NewCommunicationsHandler(tm, emailSvc)
 	dataH := handlers.NewDataIOHandler(tm, cfg)
 	crudH := handlers.NewCRUDHandler(tm)
 
@@ -254,6 +255,10 @@ func main() {
 				tenant.PUT("/estate/department-tasks/:id", fullCrudGuard, crudH.UpdateRecord(func() interface{} { return &models.DepartmentTask{} }, "title", "description", "priority", "status"))
 				tenant.DELETE("/estate/department-tasks/:id", fullCrudGuard, crudH.DeleteRecord(func() interface{} { return &models.DepartmentTask{} }))
 				tenant.DELETE("/roles/:id", fullCrudGuard, crudH.DeleteRecord(func() interface{} { return &models.RoleDefinition{} }))
+
+				// Communications & Invitations (Resend-powered invites & school-wide / targeted broadcasts)
+				tenant.POST("/communications/invite", middleware.RequireRoles(models.RoleAdmin, models.RoleDeveloper, models.RoleHeadOfDepartment), commH.InviteUser)
+				tenant.POST("/communications/send", middleware.RequireRoles(models.RoleAdmin, models.RoleDeveloper, models.RoleHeadOfDepartment, models.RoleFinance, models.RoleTeacher), commH.SendCommunication)
 			}
 		}
 	}

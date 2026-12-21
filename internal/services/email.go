@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log"
 	"mime"
 	"net"
 	"net/http"
@@ -27,6 +28,78 @@ type EmailService struct {
 
 func NewEmailService(platformCfg *config.Config) *EmailService {
 	return &EmailService{platformCfg: platformCfg}
+}
+
+func (s *EmailService) WebURL() string {
+	if s.platformCfg != nil && s.platformCfg.WebURL != "" {
+		return strings.TrimRight(s.platformCfg.WebURL, "/")
+	}
+	return "https://school.eleliafrika.com"
+}
+
+func (s *EmailService) BackofficeURL() string {
+	if s.platformCfg != nil && s.platformCfg.BackofficeURL != "" {
+		return strings.TrimRight(s.platformCfg.BackofficeURL, "/")
+	}
+	return "https://school-admin.eleliafrika.com"
+}
+
+// SendAsync dispatches an email in the background so API calls stay fast while logging delivery status.
+func (s *EmailService) SendAsync(cfg *models.OrganizationEmailConfig, to, subject, body string) {
+	to = strings.TrimSpace(to)
+	if to == "" || !strings.Contains(to, "@") {
+		return
+	}
+	var cfgCopy *models.OrganizationEmailConfig
+	if cfg != nil {
+		c := *cfg
+		cfgCopy = &c
+	}
+	go func() {
+		if err := s.SendEmail(cfgCopy, to, subject, body); err != nil {
+			log.Printf("[EMAIL][WARN] failed to send %q to %s: %v", subject, to, err)
+		} else {
+			log.Printf("[EMAIL] sent %q to %s", subject, to)
+		}
+	}()
+}
+
+// SendBulkAsync deduplicates recipients and dispatches emails asynchronously with gentle pacing for Resend limits.
+func (s *EmailService) SendBulkAsync(cfg *models.OrganizationEmailConfig, recipients []string, subject, body string) int {
+	seen := make(map[string]struct{}, len(recipients))
+	clean := make([]string, 0, len(recipients))
+	for _, r := range recipients {
+		addr := strings.ToLower(strings.TrimSpace(r))
+		if addr == "" || !strings.Contains(addr, "@") {
+			continue
+		}
+		if _, ok := seen[addr]; ok {
+			continue
+		}
+		seen[addr] = struct{}{}
+		clean = append(clean, addr)
+	}
+	if len(clean) == 0 {
+		return 0
+	}
+	var cfgCopy *models.OrganizationEmailConfig
+	if cfg != nil {
+		c := *cfg
+		cfgCopy = &c
+	}
+	go func() {
+		for i, addr := range clean {
+			if i > 0 {
+				time.Sleep(250 * time.Millisecond)
+			}
+			if err := s.SendEmail(cfgCopy, addr, subject, body); err != nil {
+				log.Printf("[EMAIL][WARN] bulk send %q to %s failed: %v", subject, addr, err)
+			} else {
+				log.Printf("[EMAIL] bulk sent %q to %s", subject, addr)
+			}
+		}
+	}()
+	return len(clean)
 }
 
 func (s *EmailService) defaultEmailConfig(fromName string) *models.OrganizationEmailConfig {

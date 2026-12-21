@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"fmt"
 	"net/http"
 	"time"
 
@@ -8,13 +9,16 @@ import (
 	"github.com/google/uuid"
 	"github.com/school-estate/school-estate-backend/internal/middleware"
 	"github.com/school-estate/school-estate-backend/internal/models"
+	"github.com/school-estate/school-estate-backend/internal/services"
 	"gorm.io/gorm"
 )
 
-type AcademicHandler struct{}
+type AcademicHandler struct {
+	emailSvc *services.EmailService
+}
 
-func NewAcademicHandler() *AcademicHandler {
-	return &AcademicHandler{}
+func NewAcademicHandler(emailSvc *services.EmailService) *AcademicHandler {
+	return &AcademicHandler{emailSvc: emailSvc}
 }
 
 // --- Exams & Scheduling ---
@@ -102,6 +106,16 @@ func (h *AcademicHandler) ScheduleExamPaper(c *gin.Context) {
 	if err := db.Create(&req).Error; err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
+	}
+	if h.emailSvc != nil {
+		org := middleware.GetTenantOrg(c)
+		var unit models.UnitSubject
+		db.First(&unit, "id = ?", req.UnitID)
+		recipients := studentAndParentEmailsForClass(db, req.ClassID)
+		h.emailSvc.SendBulkAsync(orgEmailCfg(org), recipients,
+			fmt.Sprintf("[%s] Exam Paper Scheduled: %s", orgDisplayName(org), unit.Name),
+			fmt.Sprintf("An exam paper has been scheduled.\n\nSubject: %s\nDate & Time: %s\nDuration: %d minutes\nVenue: %s\nMax Score: %.0f\n\nView full exam timetable at %s",
+				unit.Name, req.ScheduledAt.Format(time.RFC1123), req.DurationMins, req.Venue, req.MaxScore, h.emailSvc.WebURL()))
 	}
 	c.JSON(http.StatusCreated, gin.H{"exam_paper": req})
 }
@@ -216,6 +230,18 @@ func (h *AcademicHandler) EnterExamResult(c *gin.Context) {
 		EnteredByID:  enteredBy,
 	}
 	db.Create(&res)
+	if h.emailSvc != nil {
+		org := middleware.GetTenantOrg(c)
+		var stu models.Student
+		var unit models.UnitSubject
+		db.First(&stu, "id = ?", req.StudentID)
+		db.First(&unit, "id = ?", paper.UnitID)
+		recipients := append([]string{stu.Email}, parentEmailsForStudent(db, stu.ID)...)
+		h.emailSvc.SendBulkAsync(orgEmailCfg(org), recipients,
+			fmt.Sprintf("[%s] Exam Result Published: %s (%s)", orgDisplayName(org), stu.FullName, unit.Name),
+			fmt.Sprintf("Exam results have been published for %s.\n\nSubject: %s\nScore: %.1f / %.1f (%.1f%%)\nGrade: %s\nRemarks: %s\n\nView full report card at %s",
+				stu.FullName, unit.Name, res.Score, res.MaxScore, res.Percentage, res.Grade, res.Remarks, h.emailSvc.WebURL()))
+	}
 	c.JSON(http.StatusCreated, gin.H{"result": res})
 }
 
@@ -325,6 +351,14 @@ func (h *AcademicHandler) CreateAssignment(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	if h.emailSvc != nil {
+		org := middleware.GetTenantOrg(c)
+		recipients := studentAndParentEmailsForClass(db, req.ClassID)
+		h.emailSvc.SendBulkAsync(orgEmailCfg(org), recipients,
+			fmt.Sprintf("[%s] New Assignment: %s", orgDisplayName(org), req.Title),
+			fmt.Sprintf("A new assignment has been posted.\n\nTitle: %s\nDue Date: %s\nMax Score: %.0f\nDetails: %s\n\nSubmit online or via mobile app: %s",
+				req.Title, req.DueDate.Format(time.RFC1123), req.MaxScore, req.Description, h.emailSvc.WebURL()))
+	}
 	c.JSON(http.StatusCreated, gin.H{"assignment": req})
 }
 
@@ -379,6 +413,15 @@ func (h *AcademicHandler) SubmitAssignment(c *gin.Context) {
 		Status:        status,
 	}
 	db.Create(&sub)
+	if h.emailSvc != nil {
+		org := middleware.GetTenantOrg(c)
+		if teacherEmail := staffEmailByID(db, assign.CreatedByID); teacherEmail != "" {
+			h.emailSvc.SendAsync(orgEmailCfg(org), teacherEmail,
+				fmt.Sprintf("[%s] Assignment Submitted: %s", orgDisplayName(org), assign.Title),
+				fmt.Sprintf("Student %s submitted assignment \"%s\" (%s).\n\nReview and grade at %s",
+					claims.FullName, assign.Title, status, h.emailSvc.WebURL()))
+		}
+	}
 	c.JSON(http.StatusCreated, gin.H{"submission": sub})
 }
 
@@ -421,6 +464,18 @@ func (h *AcademicHandler) GradeSubmission(c *gin.Context) {
 	sub.GradedAt = &now
 	sub.Status = "GRADED"
 	db.Save(&sub)
+	if h.emailSvc != nil {
+		org := middleware.GetTenantOrg(c)
+		var stu models.Student
+		var assign models.Assignment
+		db.First(&stu, "id = ?", sub.StudentID)
+		db.First(&assign, "id = ?", sub.AssignmentID)
+		recipients := append([]string{stu.Email}, parentEmailsForStudent(db, stu.ID)...)
+		h.emailSvc.SendBulkAsync(orgEmailCfg(org), recipients,
+			fmt.Sprintf("[%s] Assignment Graded: %s", orgDisplayName(org), assign.Title),
+			fmt.Sprintf("Assignment \"%s\" for %s has been graded.\n\nScore: %.1f / %.0f\nFeedback: %s\n\nView details at %s",
+				assign.Title, stu.FullName, body.Score, assign.MaxScore, body.Feedback, h.emailSvc.WebURL()))
+	}
 	c.JSON(http.StatusOK, gin.H{"submission": sub})
 }
 

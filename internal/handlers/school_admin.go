@@ -263,6 +263,13 @@ func (h *SchoolAdminHandler) CreateStaff(c *gin.Context) {
 		IsActive:       true,
 	})
 
+	if h.emailSvc != nil {
+		h.emailSvc.SendAsync(orgEmailCfg(org), staff.Email,
+			fmt.Sprintf("[%s] Welcome & Account Invitation (%s)", orgDisplayName(org), staff.Role),
+			fmt.Sprintf("Hello %s,\n\nYou have been added to %s on School Estate.\n\nRole: %s (%s)\nEmployee No: %s\nPortal URL: %s\nSign-in Email: %s\nTemporary Password: %s\n\nPlease sign in and update your password under Account Settings.",
+				staff.FullName, orgDisplayName(org), staff.Role, staff.Designation, staff.EmployeeNo, h.emailSvc.WebURL(), staff.Email, pw))
+	}
+
 	c.JSON(http.StatusCreated, gin.H{"staff": staff, "default_password_used": req.Password == ""})
 }
 
@@ -405,6 +412,22 @@ func (h *SchoolAdminHandler) CreateStudent(c *gin.Context) {
 		IsActive:       true,
 	})
 
+	if h.emailSvc != nil {
+		h.emailSvc.SendAsync(orgEmailCfg(org), stu.Email,
+			fmt.Sprintf("[%s] Student Admission & Portal Access", orgDisplayName(org)),
+			fmt.Sprintf("Hello %s,\n\nWelcome to %s! Your student account is ready.\n\nAdmission No: %s\nPortal URL: %s\nSign-in Email: %s\nTemporary Password: %s\n\nYou can also sign in on the School Estate mobile app.",
+				stu.FullName, orgDisplayName(org), stu.AdmissionNo, h.emailSvc.WebURL(), stu.Email, pw))
+		if req.ParentID != nil {
+			var par models.ParentGuardian
+			if db.First(&par, "id = ?", *req.ParentID).Error == nil && par.Email != "" {
+				h.emailSvc.SendAsync(orgEmailCfg(org), par.Email,
+					fmt.Sprintf("[%s] Student Admitted & Linked: %s", orgDisplayName(org), stu.FullName),
+					fmt.Sprintf("Hello %s,\n\n%s (Admission No: %s) has been admitted to %s and linked to your Parent Portal.\n\nPortal URL: %s",
+						par.FullName, stu.FullName, stu.AdmissionNo, orgDisplayName(org), h.emailSvc.WebURL()))
+			}
+		}
+	}
+
 	c.JSON(http.StatusCreated, gin.H{"student": stu})
 }
 
@@ -475,6 +498,17 @@ func (h *SchoolAdminHandler) CreateParent(c *gin.Context) {
 		Role:           models.RoleParent,
 		IsActive:       true,
 	})
+
+	if h.emailSvc != nil {
+		pwNote := fmt.Sprintf("Temporary Password: %s", pw)
+		if req.Password == "" && existingGlobal.ID != uuid.Nil {
+			pwNote = "Use your existing School Estate password to sign in (you can switch perspectives after sign-in)."
+		}
+		h.emailSvc.SendAsync(orgEmailCfg(org), parent.Email,
+			fmt.Sprintf("[%s] Parent / Guardian Portal Invitation", orgDisplayName(org)),
+			fmt.Sprintf("Hello %s,\n\nYour Parent/Guardian portal account for %s is now active.\n\nPortal URL: %s\nSign-in Email: %s\n%s\n\nView exam schedules, results, assignments, and fee statements on web or the School Estate mobile app.",
+				parent.FullName, orgDisplayName(org), h.emailSvc.WebURL(), parent.Email, pwNote))
+	}
 
 	c.JSON(http.StatusCreated, gin.H{"parent": parent})
 }

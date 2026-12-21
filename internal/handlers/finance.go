@@ -10,12 +10,15 @@ import (
 	"github.com/google/uuid"
 	"github.com/school-estate/school-estate-backend/internal/middleware"
 	"github.com/school-estate/school-estate-backend/internal/models"
+	"github.com/school-estate/school-estate-backend/internal/services"
 )
 
-type FinanceHandler struct{}
+type FinanceHandler struct {
+	emailSvc *services.EmailService
+}
 
-func NewFinanceHandler() *FinanceHandler {
-	return &FinanceHandler{}
+func NewFinanceHandler(emailSvc *services.EmailService) *FinanceHandler {
+	return &FinanceHandler{emailSvc: emailSvc}
 }
 
 // --- Fee Structures ---
@@ -58,6 +61,13 @@ func (h *FinanceHandler) CreateFeeStructure(c *gin.Context) {
 		Status:        "PENDING",
 	}
 	db.Create(&approval)
+	if h.emailSvc != nil {
+		org := middleware.GetTenantOrg(c)
+		h.emailSvc.SendBulkAsync(orgEmailCfg(org), financeAndAdminEmails(db),
+			fmt.Sprintf("[%s] Approval Required: %s", orgDisplayName(org), approval.Title),
+			fmt.Sprintf("A new fee structure requires 2-step approval.\n\nRequested by: %s (%s)\nTitle: %s\nAmount: %s %.2f\n\nReview & approve at %s",
+				claims.FullName, claims.Role, req.Title, req.Currency, req.Amount, h.emailSvc.WebURL()))
+	}
 
 	c.JSON(http.StatusCreated, gin.H{"fee_structure": req, "approval_request": approval})
 }
@@ -122,6 +132,16 @@ func (h *FinanceHandler) CreateInvoice(c *gin.Context) {
 	if err := db.Create(&req).Error; err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
+	}
+	if h.emailSvc != nil {
+		org := middleware.GetTenantOrg(c)
+		var stu models.Student
+		db.First(&stu, "id = ?", req.StudentID)
+		recipients := parentEmailsForStudent(db, req.StudentID)
+		h.emailSvc.SendBulkAsync(orgEmailCfg(org), recipients,
+			fmt.Sprintf("[%s] Fee Invoice %s — %s", orgDisplayName(org), req.InvoiceNo, stu.FullName),
+			fmt.Sprintf("A new fee invoice has been issued for %s.\n\nInvoice No: %s\nTerm: %s\nTotal Amount: %.2f\nBalance Due: %.2f\nStatus: %s\n\nView statement at %s",
+				stu.FullName, req.InvoiceNo, req.TermName, req.TotalAmount, req.Balance, req.Status, h.emailSvc.WebURL()))
 	}
 	c.JSON(http.StatusCreated, gin.H{"invoice": req})
 }
@@ -195,6 +215,16 @@ func (h *FinanceHandler) RecordPayment(c *gin.Context) {
 		Notes:         req.Notes,
 	}
 	db.Create(&payment)
+	if h.emailSvc != nil {
+		org := middleware.GetTenantOrg(c)
+		var stu models.Student
+		db.First(&stu, "id = ?", req.StudentID)
+		recipients := parentEmailsForStudent(db, req.StudentID)
+		h.emailSvc.SendBulkAsync(orgEmailCfg(org), recipients,
+			fmt.Sprintf("[%s] Fee Payment Receipt %s", orgDisplayName(org), payment.ReceiptNo),
+			fmt.Sprintf("Thank you! A fee payment has been recorded for %s.\n\nReceipt No: %s\nAmount Paid: %.2f\nMethod: %s\nReference: %s\nRemaining Invoice Balance: %.2f\n\nView full statement at %s",
+				stu.FullName, payment.ReceiptNo, payment.Amount, payment.PaymentMethod, payment.ReferenceCode, inv.Balance, h.emailSvc.WebURL()))
+	}
 	c.JSON(http.StatusCreated, gin.H{"payment": payment})
 }
 
@@ -253,6 +283,13 @@ func (h *FinanceHandler) RequestFeeReturn(c *gin.Context) {
 		Status:        "PENDING",
 	}
 	db.Create(&approval)
+	if h.emailSvc != nil {
+		org := middleware.GetTenantOrg(c)
+		h.emailSvc.SendBulkAsync(orgEmailCfg(org), financeAndAdminEmails(db),
+			fmt.Sprintf("[%s] Approval Required: %s", orgDisplayName(org), approval.Title),
+			fmt.Sprintf("A fee return / refund request requires 2-step approval.\n\nRequested by: %s (%s)\nAmount: %.2f\nReason: %s\n\nReview at %s",
+				claims.FullName, claims.Role, req.Amount, req.Reason, h.emailSvc.WebURL()))
+	}
 
 	c.JSON(http.StatusCreated, gin.H{"fee_return": fr, "approval_request": approval})
 }
@@ -316,6 +353,16 @@ func (h *FinanceHandler) CreateSavingsTransaction(c *gin.Context) {
 		db.Create(&tx)
 		acct.Balance += req.Amount
 		db.Save(&acct)
+		if h.emailSvc != nil {
+			org := middleware.GetTenantOrg(c)
+			var stu models.Student
+			db.First(&stu, "id = ?", req.StudentID)
+			recipients := parentEmailsForStudent(db, req.StudentID)
+			h.emailSvc.SendBulkAsync(orgEmailCfg(org), recipients,
+				fmt.Sprintf("[%s] Student Savings Deposit — %s", orgDisplayName(org), stu.FullName),
+				fmt.Sprintf("A savings deposit of %s %.2f was credited to %s's account.\nNew Balance: %s %.2f\nNotes: %s",
+					acct.Currency, req.Amount, stu.FullName, acct.Currency, acct.Balance, req.Description))
+		}
 		c.JSON(http.StatusCreated, gin.H{"transaction": tx, "account": acct})
 		return
 	}
@@ -348,6 +395,13 @@ func (h *FinanceHandler) CreateSavingsTransaction(c *gin.Context) {
 		Status:        "PENDING",
 	}
 	db.Create(&approval)
+	if h.emailSvc != nil {
+		org := middleware.GetTenantOrg(c)
+		h.emailSvc.SendBulkAsync(orgEmailCfg(org), financeAndAdminEmails(db),
+			fmt.Sprintf("[%s] Approval Required: %s", orgDisplayName(org), approval.Title),
+			fmt.Sprintf("A student savings withdrawal requires 2-step finance approval.\n\nRequested by: %s\nAmount: %.2f\nNotes: %s\n\nReview at %s",
+				claims.FullName, req.Amount, req.Description, h.emailSvc.WebURL()))
+	}
 
 	c.JSON(http.StatusCreated, gin.H{"transaction": tx, "approval_request": approval, "message": "withdrawal submitted for 2-step finance approval"})
 }
@@ -396,6 +450,13 @@ func (h *FinanceHandler) CreateApprovalRequest(c *gin.Context) {
 		Status:        "PENDING",
 	}
 	db.Create(&item)
+	if h.emailSvc != nil {
+		org := middleware.GetTenantOrg(c)
+		h.emailSvc.SendBulkAsync(orgEmailCfg(org), financeAndAdminEmails(db),
+			fmt.Sprintf("[%s] Approval Required: %s", orgDisplayName(org), item.Title),
+			fmt.Sprintf("A new %s approval request has been submitted.\n\nRequested by: %s (%s)\nAmount: %.2f\nDetails: %s\n\nReview at %s",
+				item.Category, claims.FullName, claims.Role, item.Amount, item.Description, h.emailSvc.WebURL()))
+	}
 	c.JSON(http.StatusCreated, gin.H{"approval": item})
 }
 
@@ -489,6 +550,16 @@ func (h *FinanceHandler) DecideApproval(c *gin.Context) {
 					db.Save(&acct)
 				}
 			}
+		}
+	}
+
+	if h.emailSvc != nil {
+		org := middleware.GetTenantOrg(c)
+		if reqEmail := staffEmailByID(db, approval.RequesterID); reqEmail != "" {
+			h.emailSvc.SendAsync(orgEmailCfg(org), reqEmail,
+				fmt.Sprintf("[%s] Approval %s: %s", orgDisplayName(org), decision, approval.Title),
+				fmt.Sprintf("Your approval request \"%s\" (Amount: %.2f) has been %s by %s (%s).\nNote: %s\n\nPortal: %s",
+					approval.Title, approval.Amount, decision, claims.FullName, claims.Role, body.Note, h.emailSvc.WebURL()))
 		}
 	}
 
