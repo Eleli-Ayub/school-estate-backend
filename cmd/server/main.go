@@ -28,7 +28,7 @@ func main() {
 		}
 	}
 
-	emailSvc := services.NewEmailService()
+	emailSvc := services.NewEmailService(cfg)
 	nginxSvc := services.NewNginxService(cfg.NginxConfigDir, cfg.BaseDomain)
 
 	authH := handlers.NewAuthHandler(tm, cfg)
@@ -45,6 +45,9 @@ func main() {
 	}
 
 	r := gin.Default()
+	if len(cfg.TrustedProxies) > 0 {
+		_ = r.SetTrustedProxies(cfg.TrustedProxies)
+	}
 	r.Use(middleware.CORS())
 	r.Use(middleware.AuditMiddleware(masterDB))
 
@@ -88,6 +91,20 @@ func main() {
 				bo.GET("/organizations/:id/entities", backofficeH.ListTenantEntities)
 				bo.PATCH("/organizations/:id/entities/:type/:entityId/status", backofficeH.ToggleTenantEntityStatus)
 				bo.GET("/audit-logs", backofficeH.GlobalAuditLogs)
+				bo.POST("/test-email", func(c *gin.Context) {
+					var body struct {
+						To string `json:"to" binding:"required,email"`
+					}
+					if err := c.ShouldBindJSON(&body); err != nil {
+						c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+						return
+					}
+					if err := emailSvc.SendEmail(nil, body.To, "[School Estate] Resend Platform Email Test", "Your School Management System Resend email integration is active and working."); err != nil {
+						c.JSON(http.StatusBadGateway, gin.H{"error": "test email failed: " + err.Error()})
+						return
+					}
+					c.JSON(http.StatusOK, gin.H{"message": "platform test email dispatched via Resend to " + body.To})
+				})
 			}
 
 			// Tenant-Scoped School Estate Endpoints

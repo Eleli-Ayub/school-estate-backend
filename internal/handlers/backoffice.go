@@ -147,9 +147,15 @@ func (h *BackOfficeHandler) OnboardOrganization(c *gin.Context) {
 	emailCfg := models.OrganizationEmailConfig{
 		OrganizationID: org.ID,
 		Provider:       "smtp",
-		FromEmail:      org.ContactEmail,
+		SMTPHost:       h.cfg.SMTPHost,
+		SMTPPort:       h.cfg.SMTPPort,
+		SMTPUsername:   h.cfg.SMTPUser,
+		SMTPPassword:   h.cfg.SMTPPassword,
+		APIKey:         h.cfg.ResendAPIKey,
+		FromEmail:      h.cfg.DefaultFromEmail(),
 		FromName:       org.Name,
 		UseTLS:         true,
+		SMSProvider:    "none",
 	}
 	h.tm.MasterDB().Create(&emailCfg)
 

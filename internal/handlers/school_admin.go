@@ -628,11 +628,11 @@ func (h *SchoolAdminHandler) TestEmailConfig(c *gin.Context) {
 	}
 
 	var cfg models.OrganizationEmailConfig
-	if err := h.tm.MasterDB().Where("organization_id = ?", org.ID).First(&cfg).Error; err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "email configuration not set"})
-		return
+	var cfgPtr *models.OrganizationEmailConfig
+	if err := h.tm.MasterDB().Where("organization_id = ?", org.ID).First(&cfg).Error; err == nil {
+		cfgPtr = &cfg
 	}
-	err := h.emailSvc.SendEmail(&cfg, body.To, fmt.Sprintf("[%s] Test Email Notification", org.Name), "Your school email provider is working correctly!")
+	err := h.emailSvc.SendEmail(cfgPtr, body.To, fmt.Sprintf("[%s] Test Email Notification", org.Name), "Your school email provider (Resend) is working correctly!")
 	if err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": "test email failed: " + err.Error()})
 		return

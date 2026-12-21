@@ -292,10 +292,13 @@ func (tm *TenantManager) SeedDemoSchool() error {
 	emailCfg := models.OrganizationEmailConfig{
 		OrganizationID: org.ID,
 		Provider:       "smtp",
-		SMTPHost:       "smtp.example.com",
-		SMTPPort:       587,
-		FromEmail:      "noreply@schoola.liliayu.com",
-		FromName:       "Greenfield Academy",
+		SMTPHost:       tm.cfg.SMTPHost,
+		SMTPPort:       tm.cfg.SMTPPort,
+		SMTPUsername:   tm.cfg.SMTPUser,
+		SMTPPassword:   tm.cfg.SMTPPassword,
+		APIKey:         tm.cfg.ResendAPIKey,
+		FromEmail:      tm.cfg.DefaultFromEmail(),
+		FromName:       org.Name,
 		UseTLS:         true,
 		SMSProvider:    "none",
 	}
