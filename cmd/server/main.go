@@ -89,6 +89,8 @@ func main() {
 				bo.DELETE("/organizations/:id", crudH.DeleteOrganization)
 				bo.PATCH("/organizations/:id/status", backofficeH.ToggleOrganizationStatus)
 				bo.PUT("/organizations/:id/branding", backofficeH.UpdateOrganizationBranding)
+				bo.GET("/organizations/:id/features", backofficeH.GetOrganizationFeatures)
+				bo.PUT("/organizations/:id/features", backofficeH.UpdateOrganizationFeatures)
 				bo.GET("/organizations/:id/entities", backofficeH.ListTenantEntities)
 				bo.PATCH("/organizations/:id/entities/:type/:entityId/status", backofficeH.ToggleTenantEntityStatus)
 				bo.GET("/audit-logs", backofficeH.GlobalAuditLogs)
@@ -111,6 +113,7 @@ func main() {
 			// Tenant-Scoped School Estate Endpoints
 			tenant := authed.Group("")
 			tenant.Use(middleware.ResolveTenant(tm, cfg.BaseDomain))
+			tenant.Use(middleware.EnforceSchoolFeatures())
 			{
 				// Summary & Master Directory
 				tenant.GET("/dashboard/summary", adminH.DashboardSummary)

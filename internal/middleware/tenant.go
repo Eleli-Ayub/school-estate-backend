@@ -75,7 +75,8 @@ func ResolveTenant(tm *database.TenantManager, baseDomain string) gin.HandlerFun
 		if claims != nil && claims.Role != models.RoleSuperAdmin {
 			reqSub := ExtractSubdomain(c.Request, baseDomain)
 			if reqSub != "" && claims.Subdomain != "" && !strings.EqualFold(reqSub, claims.Subdomain) &&
-				reqSub != "api" && reqSub != "www" && reqSub != "app" && reqSub != "admin" {
+				reqSub != "api" && reqSub != "www" && reqSub != "app" && reqSub != "admin" &&
+				reqSub != "school" && reqSub != "school-admin" && reqSub != "school-api" {
 				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
 					"error": "cross-tenant subdomain access denied: token belongs to " + claims.Subdomain,
 				})

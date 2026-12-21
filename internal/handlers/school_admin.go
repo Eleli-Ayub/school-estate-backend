@@ -45,8 +45,14 @@ func (h *SchoolAdminHandler) DashboardSummary(c *gin.Context) {
 	db.Model(&models.FeeInvoice{}).Select("COALESCE(SUM(total_amount),0)").Scan(&totalBilled)
 	db.Model(&models.FeeInvoice{}).Select("COALESCE(SUM(paid_amount),0)").Scan(&totalPaid)
 
+	rawFlows := ""
+	if org != nil && org.Branding != nil {
+		rawFlows = org.Branding.CustomFlowsJSON
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"organization": org,
+		"features":     models.ParseSchoolFeatures(rawFlows),
 		"stats": gin.H{
 			"students":           students,
 			"staff":              staff,
@@ -584,6 +590,8 @@ func (h *SchoolAdminHandler) UpdateBranding(c *gin.Context) {
 	var existing models.OrganizationBranding
 	if h.tm.MasterDB().Where("organization_id = ?", org.ID).First(&existing).Error == nil {
 		req.ID = existing.ID
+		// Preserve Back Office feature flags so school branding edits never unlock disabled modules
+		req.CustomFlowsJSON = existing.CustomFlowsJSON
 		h.tm.MasterDB().Save(&req)
 	} else {
 		h.tm.MasterDB().Create(&req)

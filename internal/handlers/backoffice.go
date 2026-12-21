@@ -277,11 +277,85 @@ func (h *BackOfficeHandler) UpdateOrganizationBranding(c *gin.Context) {
 	var existing models.OrganizationBranding
 	if err := h.tm.MasterDB().Where("organization_id = ?", orgID).First(&existing).Error; err == nil {
 		body.ID = existing.ID
+		if body.CustomFlowsJSON == "" {
+			body.CustomFlowsJSON = existing.CustomFlowsJSON
+		}
 		h.tm.MasterDB().Save(&body)
 	} else {
 		h.tm.MasterDB().Create(&body)
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "organization branding updated", "branding": body})
+}
+
+// GetOrganizationFeatures returns the full feature & modification permission flag map for a school.
+func (h *BackOfficeHandler) GetOrganizationFeatures(c *gin.Context) {
+	orgID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid organization id"})
+		return
+	}
+	var org models.Organization
+	if err := h.tm.MasterDB().Preload("Branding").First(&org, "id = ?", orgID).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "organization not found"})
+		return
+	}
+	raw := ""
+	if org.Branding != nil {
+		raw = org.Branding.CustomFlowsJSON
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"organization_id": org.ID,
+		"organization":    org.Name,
+		"features":        models.ParseSchoolFeatures(raw),
+	})
+}
+
+// UpdateOrganizationFeatures updates a school's module enable/disable toggles and write-permission locks.
+func (h *BackOfficeHandler) UpdateOrganizationFeatures(c *gin.Context) {
+	orgID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid organization id"})
+		return
+	}
+	var body struct {
+		Features map[string]bool `json:"features" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	var branding models.OrganizationBranding
+	exists := h.tm.MasterDB().Where("organization_id = ?", orgID).First(&branding).Error == nil
+	merged := models.ParseSchoolFeatures(branding.CustomFlowsJSON)
+	for k, v := range body.Features {
+		merged[k] = v
+	}
+	encoded := models.MarshalSchoolFeatures(merged)
+
+	if exists {
+		branding.CustomFlowsJSON = encoded
+		branding.UpdatedBy = middleware.GetClaims(c).Email
+		h.tm.MasterDB().Save(&branding)
+	} else {
+		branding = models.OrganizationBranding{
+			OrganizationID:  orgID,
+			PrimaryColor:    "#ff9d01",
+			SecondaryColor:  "#042954",
+			AccentColor:     "#40dfcd",
+			SidebarColor:    "#042954",
+			ThemeMode:       "light",
+			CustomFlowsJSON: encoded,
+			UpdatedBy:       middleware.GetClaims(c).Email,
+		}
+		h.tm.MasterDB().Create(&branding)
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message":  "school feature & permission controls updated",
+		"features": merged,
+		"branding": branding,
+	})
 }
 
 // ListTenantEntities allows the Platform Owner to inspect EVERY entity inside ANY school
